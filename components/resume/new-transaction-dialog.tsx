@@ -26,6 +26,7 @@ export function NewTransactionDialog({ open, onOpenChange }: NewTransactionDialo
   const [transactionType, setTransactionType] = useState<"ingreso" | "gasto">("gasto")
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [showSuccess, setShowSuccess] = useState(false)
+  const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [accounts, setAccounts] = useState<Account[]>([])
   const [loadingAccounts, setLoadingAccounts] = useState(true)
   const [categories, setCategories] = useState<{id: string, name: string}[]>([])
@@ -80,6 +81,7 @@ export function NewTransactionDialog({ open, onOpenChange }: NewTransactionDialo
     if (open) {
       fetchAccounts()
       fetchCategories(transactionType === 'gasto' ? 'EXPENSE' : 'INCOME')
+      setErrorMessage(null)
     } else {
       // Limpiar formulario cuando se cierra el diálogo
       setFormData({
@@ -90,6 +92,7 @@ export function NewTransactionDialog({ open, onOpenChange }: NewTransactionDialo
       })
       setShowSuccess(false)
       setIsSubmitting(false)
+      setErrorMessage(null)
     }
   }, [open])
 
@@ -129,6 +132,7 @@ export function NewTransactionDialog({ open, onOpenChange }: NewTransactionDialo
     }
 
     setIsSubmitting(true)
+    setErrorMessage(null)
 
     try {
       // Generar descripción automática según el tipo
@@ -154,7 +158,18 @@ export function NewTransactionDialog({ open, onOpenChange }: NewTransactionDialo
       })
 
       if (!response.ok) {
-        throw new Error('Error al crear la transacción')
+        let apiError = "Error al crear la transacción"
+        try {
+          const errorBody = await response.json()
+          if (errorBody?.error && typeof errorBody.error === "string") {
+            apiError = errorBody.error
+          }
+        } catch {
+          // ignore parse error, keep default message
+        }
+        setErrorMessage(apiError)
+        setIsSubmitting(false)
+        return
       }
 
       const result = await response.json()
@@ -177,8 +192,10 @@ export function NewTransactionDialog({ open, onOpenChange }: NewTransactionDialo
       }, 1500)
     } catch (error) {
       console.error("Error al guardar transacción:", error)
+      setErrorMessage(
+        error instanceof Error ? error.message : "Ocurrió un error al guardar la transacción",
+      )
       setIsSubmitting(false)
-      // Aquí podrías mostrar un mensaje de error al usuario
     }
   }
 
@@ -409,6 +426,14 @@ export function NewTransactionDialog({ open, onOpenChange }: NewTransactionDialo
                   {transactionType === "gasto" ? "-" : "+"}${Number.parseFloat(formData.monto || "0").toLocaleString()}
                 </span>
               </div>
+            </div>
+          )}
+
+          {/* Mensaje de error */}
+          {errorMessage && (
+            <div className="flex items-start gap-2 p-3 rounded-md bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-700 text-red-700 dark:text-red-300 text-sm">
+              <AlertCircle className="h-4 w-4 mt-0.5" />
+              <p>{errorMessage}</p>
             </div>
           )}
 

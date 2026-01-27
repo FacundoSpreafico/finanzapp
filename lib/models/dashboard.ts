@@ -12,6 +12,18 @@ export interface BalanceData {
   totalGastos: number
 }
 
+export interface MonthlySummary {
+  month: string // formato YYYY-MM
+  totalIngresos: number
+  totalGastos: number
+  saldoNeto: number
+}
+
+export interface SelectedPeriod {
+  month: number // 1-12
+  year: number
+}
+
 export interface TransaccionReciente {
   id: string
   fecha: string
@@ -42,4 +54,6 @@ export interface DashboardSummaryResponse {
   balanceCards: AccountBalance[]
   transaccionesRecientes: TransaccionesRecientes
   categorias: CategoriaResumen[]
+  monthlySummaries?: MonthlySummary[]
+  selectedPeriod?: SelectedPeriod
 }

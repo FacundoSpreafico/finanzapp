@@ -42,13 +42,31 @@ export async function PUT(
       )
     }
 
-    // Check if account exists and belongs to user
+    // Check if account exists and belongs to user, and how many transactions it has
     const existingAccount = await prisma.account.findUnique({
-      where: { id: params.id }
+      where: { id: params.id },
+      include: {
+        _count: {
+          select: { transactions: true },
+        },
+      },
     })
 
     if (!existingAccount || existingAccount.userId !== userId) {
       return NextResponse.json({ error: "Cuenta no encontrada" }, { status: 404 })
+    }
+
+    // If the account already has transactions, its balance should be gestionado solo por las transacciones
+    // para evitar solaparse con los ingresos/gastos registrados.
+    if (existingAccount._count.transactions > 0 && balance !== existingAccount.balance) {
+      return NextResponse.json(
+        {
+          error:
+            "No se puede modificar el saldo de una cuenta que ya tiene movimientos. " +
+            "Registrá ingresos o gastos desde el resumen para actualizar el saldo.",
+        },
+        { status: 400 },
+      )
     }
 
     // Check if new type conflicts with existing accounts (except current one)
@@ -72,7 +90,8 @@ export async function PUT(
       where: { id: params.id },
       data: {
         type: type.trim(),
-        balance
+        // Solo permitimos cambiar el balance si aún no hay transacciones asociadas
+        ...(existingAccount._count.transactions === 0 ? { balance } : {}),
       }
     })
 

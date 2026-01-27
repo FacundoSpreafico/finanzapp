@@ -3,10 +3,20 @@
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import { useState, useEffect } from "react"
 import { NewTransactionDialog } from "@/components/resume/new-transaction-dialog"
-import type { DashboardSummaryResponse, TransaccionReciente, CategoriaResumen } from "@/lib/models/dashboard"
+import type { DashboardSummaryResponse, MonthlySummary, SelectedPeriod } from "@/lib/models/dashboard"
 import { getCategoryIcon } from "@/lib/category-helpers"
+import { AlertCircle } from "lucide-react"
 
 const TrendingUp = () => (
   <svg className="h-6 w-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -153,20 +163,51 @@ export function ModernFinanceDashboard() {
   const [dashboardData, setDashboardData] = useState<DashboardSummaryResponse | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [selectedPeriod, setSelectedPeriod] = useState<SelectedPeriod | null>(null)
+  const [quickExpense, setQuickExpense] = useState({
+    monto: "",
+    categoria: "",
+    cuenta: "",
+    fecha: new Date().toISOString().split("T")[0],
+  })
+  const [quickSubmitting, setQuickSubmitting] = useState(false)
+  const [quickError, setQuickError] = useState<string | null>(null)
+  const [quickSuccess, setQuickSuccess] = useState<string | null>(null)
+  const [expenseCategories, setExpenseCategories] = useState<{ id: string; name: string }[]>([])
+  const [loadingExpenseCategories, setLoadingExpenseCategories] = useState(false)
+
+  const formatMonthLabel = (month: number, year: number) => {
+    const date = new Date(year, month - 1, 1)
+    return date.toLocaleDateString("es-AR", { month: "long", year: "numeric" })
+  }
 
   // Fetch dashboard data from API
-  const fetchDashboardData = async () => {
+  const fetchDashboardData = async (period?: SelectedPeriod) => {
     try {
       setLoading(true)
       setError(null)
-      
-      const response = await fetch('/api/balance/summary')
+
+      const current = period ?? selectedPeriod
+      const url = current
+        ? `/api/balance/summary?month=${current.month}&year=${current.year}`
+        : "/api/balance/summary"
+
+      const response = await fetch(url)
       if (!response.ok) {
         throw new Error('Error al obtener datos del dashboard')
       }
       
       const data: DashboardSummaryResponse = await response.json()
       setDashboardData(data)
+      if (data.selectedPeriod) {
+        setSelectedPeriod(data.selectedPeriod)
+      } else if (!current) {
+        const now = new Date()
+        setSelectedPeriod({
+          month: now.getMonth() + 1,
+          year: now.getFullYear(),
+        })
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Error desconocido')
       console.error('Error fetching dashboard data:', err)
@@ -178,6 +219,97 @@ export function ModernFinanceDashboard() {
   useEffect(() => {
     fetchDashboardData()
   }, [])
+
+  // Cargar categorías de gasto una vez para el formulario rápido
+  useEffect(() => {
+    const loadCategories = async () => {
+      try {
+        setLoadingExpenseCategories(true)
+        const response = await fetch("/api/categories?type=EXPENSE")
+        if (!response.ok) {
+          throw new Error("Error al cargar categorías")
+        }
+        const data = await response.json()
+        setExpenseCategories(
+          data.map((c: any) => ({
+            id: c.id,
+            name: c.name,
+          })),
+        )
+      } catch (e) {
+        console.error("Error loading expense categories for quick form:", e)
+      } finally {
+        setLoadingExpenseCategories(false)
+      }
+    }
+    loadCategories()
+  }, [])
+
+  const handleQuickExpenseSubmit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!quickExpense.monto || !quickExpense.categoria || !quickExpense.cuenta) {
+      setQuickError("Completá monto, categoría y cuenta.")
+      return
+    }
+
+    const amount = Number.parseFloat(quickExpense.monto)
+    if (!Number.isFinite(amount) || amount <= 0) {
+      setQuickError("El monto debe ser mayor a 0.")
+      return
+    }
+
+    setQuickSubmitting(true)
+    setQuickError(null)
+    try {
+      const transactionData = {
+        description: "EXPENSE",
+        amount,
+        categoryType: "EXPENSE",
+        account: quickExpense.cuenta,
+        category: quickExpense.categoria,
+        date: quickExpense.fecha,
+      }
+
+      const response = await fetch("/api/transactions", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(transactionData),
+      })
+
+      if (!response.ok) {
+        let apiError = "Error al crear el gasto"
+        try {
+          const errorBody = await response.json()
+          if (errorBody?.error && typeof errorBody.error === "string") {
+            apiError = errorBody.error
+          }
+        } catch {
+          // ignore
+        }
+        setQuickError(apiError)
+        setQuickSubmitting(false)
+        return
+      }
+
+      setQuickSuccess("Gasto registrado correctamente.")
+      setQuickExpense({
+        monto: "",
+        categoria: "",
+        cuenta: "",
+        fecha: new Date().toISOString().split("T")[0],
+      })
+      // refrescar resumen manteniendo el mes seleccionado
+      await fetchDashboardData(selectedPeriod || undefined)
+      setTimeout(() => setQuickSuccess(null), 2000)
+    } catch (err) {
+      console.error("Error creando gasto rápido:", err)
+      setQuickError("Ocurrió un error al registrar el gasto.")
+    } finally {
+      setQuickSubmitting(false)
+    }
+  }
 
   // Refetch data when new transaction dialog closes
   const handleTransactionDialogChange = (open: boolean) => {
@@ -232,7 +364,7 @@ export function ModernFinanceDashboard() {
   }
 
   // Extract data from API response
-  const { accounts, balanceData, balanceCards, transaccionesRecientes, categorias } = dashboardData
+  const { accounts, balanceData, balanceCards, transaccionesRecientes, categorias, monthlySummaries } = dashboardData
 
   const getIncomeBadgeColor = (tipo: string) => {
     switch (tipo) {
@@ -254,15 +386,50 @@ export function ModernFinanceDashboard() {
       <div className="mx-auto max-w-7xl space-y-8">
         {/* Header */}
         <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
-          <div>
+          <div className="space-y-2">
             <h1 className="text-4xl font-bold tracking-tight bg-gradient-to-r from-slate-900 to-slate-600 dark:from-slate-100 dark:to-slate-300 bg-clip-text text-transparent">
               Mirá tu resumen acá
             </h1>
-           
+            {selectedPeriod && (
+              <p className="text-sm text-slate-600 dark:text-slate-300">
+                Mostrando datos de{" "}
+                <span className="font-semibold">
+                  {formatMonthLabel(selectedPeriod.month, selectedPeriod.year)}
+                </span>
+              </p>
+            )}
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex flex-col md:flex-row items-stretch md:items-end gap-3">
+            <div className="flex flex-col">
+              <span className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                Mes
+              </span>
+              <input
+                type="month"
+                className="w-full md:w-auto rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 dark:bg-slate-800 dark:border-slate-700 dark:text-slate-100"
+                value={
+                  selectedPeriod
+                    ? `${selectedPeriod.year}-${String(selectedPeriod.month).padStart(2, "0")}`
+                    : ""
+                }
+                max={`${new Date().getFullYear()}-${String(
+                  new Date().getMonth() + 1,
+                ).padStart(2, "0")}`}
+                onChange={(e) => {
+                  const value = e.target.value // formato YYYY-MM
+                  if (!value) return
+                  const [yearStr, monthStr] = value.split("-")
+                  const nextPeriod = {
+                    year: Number(yearStr),
+                    month: Number(monthStr),
+                  }
+                  setSelectedPeriod(nextPeriod)
+                  fetchDashboardData(nextPeriod)
+                }}
+              />
+            </div>
             <Button
-              className="w-fit bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 shadow-lg text-gray-100 hover:shadow-xl"
+              className="w-full md:w-auto bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 shadow-lg text-gray-100 hover:shadow-xl"
               onClick={() => setIsNewTransactionOpen(true)}
             >
               <Plus />
@@ -270,6 +437,181 @@ export function ModernFinanceDashboard() {
             </Button>
           </div>
         </div>
+
+        {/* Quick expense form (inline, sin modal) */}
+        <Card className="border-0 shadow-md bg-white dark:bg-slate-800 dark:border-slate-700">
+          <CardHeader className="pb-3">
+            <CardTitle className="text-sm font-semibold text-slate-700 dark:text-slate-200">
+              Registrar gasto rápido
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="pt-0">
+            <form
+              onSubmit={handleQuickExpenseSubmit}
+              className="flex flex-col gap-3 md:flex-row md:items-end md:gap-4"
+            >
+              <div className="flex-1">
+                <Label
+                  htmlFor="quick-monto"
+                  className="text-xs font-medium text-slate-600 dark:text-slate-300"
+                >
+                  Monto
+                </Label>
+                <div className="mt-1">
+                  <Input
+                    id="quick-monto"
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={quickExpense.monto}
+                    onChange={(e) =>
+                      setQuickExpense((prev) => ({ ...prev, monto: e.target.value }))
+                    }
+                    className="bg-white dark:bg-slate-700"
+                    disabled={quickSubmitting}
+                    placeholder="0.00"
+                  />
+                </div>
+              </div>
+              <div className="flex-1">
+                <Label className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                  Categoría
+                </Label>
+                <div className="mt-1">
+                  <Select
+                    value={quickExpense.categoria}
+                    onValueChange={(value) =>
+                      setQuickExpense((prev) => ({ ...prev, categoria: value }))
+                    }
+                    disabled={quickSubmitting || loadingExpenseCategories}
+                  >
+                  <SelectTrigger className="border-2 focus:border-blue-500 transition-colors bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 pl-2 pr-3">
+                      <SelectValue
+                        placeholder={
+                          loadingExpenseCategories
+                            ? "Cargando categorías..."
+                            : "Selecciona categoría"
+                        }
+                      />
+                    </SelectTrigger>
+                    <SelectContent className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+                      {loadingExpenseCategories ? (
+                        <SelectItem value="loading" disabled>
+                          Cargando categorías...
+                        </SelectItem>
+                      ) : expenseCategories.length === 0 ? (
+                        <SelectItem value="no-categories" disabled>
+                          No hay categorías de gasto
+                        </SelectItem>
+                      ) : (
+                        expenseCategories.map((cat) => (
+                          <SelectItem
+                            key={cat.id}
+                            value={cat.id}
+                            className="text-slate-900 dark:text-slate-100"
+                          >
+                            <Badge variant="outline" className="text-xs">
+                              {cat.name}
+                            </Badge>
+                          </SelectItem>
+                        ))
+                      )}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+              <div className="flex-1">
+                <Label className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                  Cuenta
+                </Label>
+                <div className="mt-1">
+                  <Select
+                    value={quickExpense.cuenta}
+                    onValueChange={(value) =>
+                      setQuickExpense((prev) => ({ ...prev, cuenta: value }))
+                    }
+                    disabled={quickSubmitting || accounts.length === 0}
+                  >
+                    <SelectTrigger className="border-2 focus:border-blue-500 transition-colors bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 pl-2 pr-3">
+                      <SelectValue
+                        placeholder={
+                          accounts.length === 0 ? "Sin cuentas" : "Selecciona cuenta"
+                        }
+                      />
+                    </SelectTrigger>
+                    <SelectContent className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+                      {accounts.length === 0 ? (
+                        <SelectItem value="no-accounts" disabled>
+                          No hay cuentas disponibles
+                        </SelectItem>
+                      ) : (
+                        accounts.map((account) => (
+                          <SelectItem
+                            key={account.id}
+                            value={account.id}
+                            className="text-slate-900 dark:text-slate-100"
+                          >
+                            <div className="flex items-center gap-2">
+                              <Wallet />
+                              <span>{account.type}</span>
+                              <Badge variant="outline" className="ml-auto text-xs">
+                                ${account.balance.toLocaleString("es-AR")}
+                              </Badge>
+                            </div>
+                          </SelectItem>
+                        ))
+                      )}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+              <div>
+                <Label
+                  htmlFor="quick-fecha"
+                  className="text-xs font-medium text-slate-600 dark:text-slate-300"
+                >
+                  Fecha
+                </Label>
+                <div className="mt-1">
+                  <Input
+                    id="quick-fecha"
+                    type="date"
+                    value={quickExpense.fecha}
+                    onChange={(e) =>
+                      setQuickExpense((prev) => ({ ...prev, fecha: e.target.value }))
+                    }
+                    className="bg-white dark:bg-slate-700"
+                    disabled={quickSubmitting}
+                  />
+                </div>
+              </div>
+              <div className="md:self-stretch flex items-end">
+                <Button
+                  type="submit"
+                  className="w-full md:w-auto bg-red-600 hover:bg-red-700 text-white"
+                  disabled={quickSubmitting}
+                >
+                  {quickSubmitting ? "Guardando..." : "Guardar gasto"}
+                </Button>
+              </div>
+            </form>
+            {(quickError || quickSuccess) && (
+              <div className="mt-3">
+                {quickError && (
+                  <div className="flex items-start gap-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700 dark:border-red-800 dark:bg-red-900/20 dark:text-red-300">
+                    <AlertCircle className="h-3 w-3 mt-0.5" />
+                    <p>{quickError}</p>
+                  </div>
+                )}
+                {quickSuccess && (
+                  <p className="text-xs text-green-700 dark:text-green-400 mt-1">
+                    {quickSuccess}
+                  </p>
+                )}
+              </div>
+            )}
+          </CardContent>
+        </Card>
 
         {/* Balance Overview - Dynamic Accounts */}
         <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-4">
@@ -490,6 +832,55 @@ export function ModernFinanceDashboard() {
             </Card>
           </div>
         </div>
+
+        {/* Monthly summaries */}
+        {monthlySummaries && monthlySummaries.length > 0 && (
+          <div className="grid gap-6 lg:grid-cols-1">
+            <Card className="border-0 shadow-xl hover:shadow-2xl transition-all duration-300 bg-white dark:bg-slate-800 dark:border-slate-700">
+              <CardHeader className="bg-gradient-to-r from-slate-50 to-blue-50 dark:from-slate-900/20 dark:to-blue-900/10 rounded-t-lg">
+                <CardTitle className="text-xl text-slate-700 dark:text-slate-200">
+                  Resúmenes por mes
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="pt-6">
+                <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
+                  {monthlySummaries.map((summary: MonthlySummary) => {
+                    const [year, monthStr] = summary.month.split("-")
+                    const monthNum = Number(monthStr)
+                    const label = formatMonthLabel(monthNum, Number(year))
+                    const isPositive = summary.saldoNeto >= 0
+                    return (
+                      <div
+                        key={summary.month}
+                        className="flex flex-col justify-between rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-900/40 p-4"
+                      >
+                        <div>
+                          <p className="text-xs uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                            {label}
+                          </p>
+                          <p
+                            className={`mt-2 text-2xl font-bold ${
+                              isPositive
+                                ? "text-green-600 dark:text-green-400"
+                                : "text-red-600 dark:text-red-400"
+                            }`}
+                          >
+                            {isPositive ? "+" : "-"}$
+                            {Math.abs(summary.saldoNeto).toLocaleString()}
+                          </p>
+                        </div>
+                        <div className="mt-3 text-xs text-slate-600 dark:text-slate-300 space-y-1">
+                          <p>Ingresos: ${summary.totalIngresos.toLocaleString()}</p>
+                          <p>Gastos: ${summary.totalGastos.toLocaleString()}</p>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              </CardContent>
+            </Card>
+          </div>
+        )}
       </div>
 
       <NewTransactionDialog open={isNewTransactionOpen} onOpenChange={handleTransactionDialogChange} />

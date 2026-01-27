@@ -23,6 +23,8 @@ model User {
   // Relaciones
   accounts     Account[]
   transactions Transaction[]
+  creditCards  CreditCard[]
+  creditCardCharges CreditCardCharge[]
 
   @@map("users")
 }
@@ -59,6 +61,43 @@ model Account {
   user User @relation(fields: [userId], references: [id])
 
   @@map("accounts")
+}
+
+model CreditCard {
+  id           String   @id @default(cuid())
+  name         String
+  last4        String
+  creditLimit  Float
+  closingDay   Int      // Día de cierre (1-28)
+  dueDay       Int      // Día de vencimiento (1-28)
+  userId       String
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  // Relaciones
+  user    User                @relation(fields: [userId], references: [id])
+  charges CreditCardCharge[]
+
+  @@map("credit_cards")
+}
+
+model CreditCardCharge {
+  id             String   @id @default(cuid())
+  description    String?
+  amount         Float
+  purchaseDate   DateTime @default(now())
+  statementYear  Int
+  statementMonth Int      // 1-12
+  userId         String
+  cardId         String
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  // Relaciones
+  user      User       @relation(fields: [userId], references: [id])
+  creditCard CreditCard @relation(fields: [cardId], references: [id])
+
+  @@map("credit_card_charges")
 }
 
 model Type {

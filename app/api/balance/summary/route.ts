@@ -1,9 +1,21 @@
-import { NextResponse } from "next/server"
+import { NextRequest, NextResponse } from "next/server"
 import { prisma } from "@/lib/prisma"
 import { getDefaultUserId } from "@/lib/default-user"
 
-export async function GET() {
+export async function GET(request: NextRequest) {
   try {
+    const { searchParams } = new URL(request.url)
+
+    const now = new Date()
+    const monthParam = searchParams.get("month")
+    const yearParam = searchParams.get("year")
+
+    const targetMonth = monthParam ? parseInt(monthParam, 10) : now.getMonth() + 1 // 1-12
+    const targetYear = yearParam ? parseInt(yearParam, 10) : now.getFullYear()
+
+    const monthStart = new Date(targetYear, targetMonth - 1, 1, 0, 0, 0, 0)
+    const monthEnd = new Date(targetYear, targetMonth, 0, 23, 59, 59, 999)
+
     // Get default user ID
     const userId = await getDefaultUserId()
 
@@ -13,8 +25,8 @@ export async function GET() {
       orderBy: { createdAt: 'asc' }
     })
 
-    // Obtener todas las transacciones para calcular totales
-    const transactions = await prisma.transaction.findMany({
+    // Obtener todas las transacciones del usuario (para poder armar resúmenes por mes)
+    const allTransactions = await prisma.transaction.findMany({
       where: { userId },
       include: {
         account: true,
@@ -24,6 +36,12 @@ export async function GET() {
           }
         }
       }
+    })
+
+    // Filtrar transacciones solo del mes seleccionado para el resumen principal
+    const transactions = allTransactions.filter(t => {
+      const date = t.date
+      return date >= monthStart && date <= monthEnd
     })
 
     // Calcular balances dinámicamente por cuenta
@@ -67,9 +85,15 @@ export async function GET() {
     // Para compatibilidad, calcular saldo inicial total real
     const totalInitialBalance = accountBalances.reduce((sum, acc) => sum + acc.initialBalance, 0)
 
-    // Obtener transacciones recientes (últimas 10)
+    // Obtener transacciones recientes (últimas 10) SOLO del mes seleccionado
     const transaccionesRecientes = await prisma.transaction.findMany({
-      where: { userId },
+      where: { 
+        userId,
+        date: {
+          gte: monthStart,
+          lte: monthEnd
+        }
+      },
       take: 10,
       orderBy: {
         createdAt: 'desc'
@@ -92,7 +116,7 @@ export async function GET() {
       .filter(t => t.category?.type?.description === "EXPENSE")  
       .slice(0, 5)
 
-    // Agrupar gastos por categoría
+    // Agrupar gastos por categoría (solo del mes seleccionado)
     const gastosPorCategoria = transactions
       .filter(t => t.category?.type?.description === "EXPENSE")
       .reduce((acc, gasto) => {
@@ -119,6 +143,37 @@ export async function GET() {
         id: cat.id || cat.nombre,
         textColor: '#000000'
       }))
+
+    // Resúmenes por mes (histórico completo)
+    const monthlyMap = allTransactions.reduce((acc, t) => {
+      const year = t.date.getFullYear()
+      const month = t.date.getMonth() + 1 // 1-12
+      const key = `${year}-${String(month).padStart(2, "0")}`
+
+      if (!acc[key]) {
+        acc[key] = {
+          month: key,
+          totalIngresos: 0,
+          totalGastos: 0,
+          saldoNeto: 0,
+        }
+      }
+
+      const isIncome = t.category?.type?.description === "INCOME"
+      const isExpense = t.category?.type?.description === "EXPENSE"
+
+      if (isIncome) {
+        acc[key].totalIngresos += t.amount
+        acc[key].saldoNeto += t.amount
+      } else if (isExpense) {
+        acc[key].totalGastos += t.amount
+        acc[key].saldoNeto -= t.amount
+      }
+
+      return acc
+    }, {} as Record<string, { month: string; totalIngresos: number; totalGastos: number; saldoNeto: number }>)
+
+    const monthlySummaries = Object.values(monthlyMap).sort((a, b) => a.month.localeCompare(b.month))
 
     return NextResponse.json({
       // Estructura dinámica por cuentas
@@ -163,6 +218,12 @@ export async function GET() {
       },
       
       categorias: resumenCategorias
+      ,
+      monthlySummaries,
+      selectedPeriod: {
+        month: targetMonth,
+        year: targetYear,
+      },
     })
 
   } catch (error) {

@@ -26,6 +26,14 @@ export async function POST(request: NextRequest) {
     const body = await request.json()
     const { description, amount, account, category, categoryType, date } = body
 
+    // Validación básica de monto
+    if (typeof amount !== "number" || isNaN(amount) || amount <= 0) {
+      return NextResponse.json(
+        { error: "El monto debe ser un número positivo" },
+        { status: 400 },
+      )
+    }
+
     // Get default user ID
     const userId = await getDefaultUserId()
 
@@ -50,6 +58,18 @@ export async function POST(request: NextRequest) {
 
     if (!categoryRecord) {
       return NextResponse.json({ error: "Category not found" }, { status: 404 })
+    }
+
+    // Verificar fondos suficientes para gastos
+    const isExpense = categoryRecord.type?.description === "EXPENSE"
+    if (isExpense && amount > accountRecord.balance) {
+      return NextResponse.json(
+        {
+          error:
+            "Fondos insuficientes en la cuenta seleccionada para registrar este gasto.",
+        },
+        { status: 400 },
+      )
     }
 
     // Create transaction (sin campo type, se determina por categoría)
