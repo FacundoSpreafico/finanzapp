@@ -2,6 +2,22 @@ import { NextResponse, type NextRequest } from "next/server"
 import { prisma } from "@/lib/prisma"
 import { getDefaultUserId } from "@/lib/default-user"
 
+function getNextStatementPeriodFromNow(now: Date, closingDay: number) {
+  const year = now.getFullYear()
+  const monthIndex = now.getMonth()
+
+  const closingThisMonth = new Date(year, monthIndex, closingDay)
+  const nextClosing =
+    now <= closingThisMonth
+      ? closingThisMonth
+      : new Date(year, monthIndex + 1, closingDay)
+
+  return {
+    year: nextClosing.getFullYear(),
+    month: nextClosing.getMonth() + 1,
+  }
+}
+
 // Devuelve todas las tarjetas con un resumen básico de consumos
 export async function GET(request: NextRequest) {
   try {
@@ -9,10 +25,6 @@ export async function GET(request: NextRequest) {
     const { searchParams } = new URL(request.url)
 
     const now = new Date()
-    const yearParam = searchParams.get("year")
-    const monthParam = searchParams.get("month")
-    const targetYear = yearParam ? parseInt(yearParam, 10) : now.getFullYear()
-    const targetMonth = monthParam ? parseInt(monthParam, 10) : now.getMonth() + 1
 
     const cards = await prisma.creditCard.findMany({
       where: { userId },
@@ -24,9 +36,15 @@ export async function GET(request: NextRequest) {
     })
 
     const cardsWithSummary = cards.map((card) => {
+      const nextStatement = getNextStatementPeriodFromNow(now, card.closingDay)
+
       const cardCharges = charges.filter((c) => c.cardId === card.id)
       const currentStatementTotal = cardCharges
-        .filter((c) => c.statementYear === targetYear && c.statementMonth === targetMonth)
+        .filter(
+          (c) =>
+            c.statementYear === nextStatement.year &&
+            c.statementMonth === nextStatement.month,
+        )
         .reduce((sum, c) => sum + c.amount, 0)
 
       const totalPending = cardCharges.reduce((sum, c) => sum + c.amount, 0)
@@ -40,15 +58,13 @@ export async function GET(request: NextRequest) {
         dueDay: card.dueDay,
         currentStatementTotal,
         totalPending,
+        nextStatementYear: nextStatement.year,
+        nextStatementMonth: nextStatement.month,
       }
     })
 
     return NextResponse.json({
       cards: cardsWithSummary,
-      selectedPeriod: {
-        year: targetYear,
-        month: targetMonth,
-      },
     })
   } catch (error) {
     console.error("Error fetching credit cards:", error)

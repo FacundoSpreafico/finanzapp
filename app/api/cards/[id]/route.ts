@@ -2,6 +2,22 @@ import { NextResponse, type NextRequest } from "next/server"
 import { prisma } from "@/lib/prisma"
 import { getDefaultUserId } from "@/lib/default-user"
 
+function getNextStatementPeriodFromNow(now: Date, closingDay: number) {
+  const year = now.getFullYear()
+  const monthIndex = now.getMonth()
+
+  const closingThisMonth = new Date(year, monthIndex, closingDay)
+  const nextClosing =
+    now <= closingThisMonth
+      ? closingThisMonth
+      : new Date(year, monthIndex + 1, closingDay)
+
+  return {
+    year: nextClosing.getFullYear(),
+    month: nextClosing.getMonth() + 1,
+  }
+}
+
 // Detalle de una tarjeta + cargos
 export async function GET(
   request: NextRequest,
@@ -12,10 +28,6 @@ export async function GET(
     const { searchParams } = new URL(request.url)
 
     const now = new Date()
-    const yearParam = searchParams.get("year")
-    const monthParam = searchParams.get("month")
-    const targetYear = yearParam ? parseInt(yearParam, 10) : now.getFullYear()
-    const targetMonth = monthParam ? parseInt(monthParam, 10) : now.getMonth() + 1
 
     const card = await prisma.creditCard.findFirst({
       where: {
@@ -27,6 +39,15 @@ export async function GET(
     if (!card) {
       return NextResponse.json({ error: "Tarjeta no encontrada" }, { status: 404 })
     }
+
+    // Permite forzar período vía query, pero por defecto usa el PRÓXIMO resumen según cierre
+    const forcedYearParam = searchParams.get("year")
+    const forcedMonthParam = searchParams.get("month")
+    const nextStatement = getNextStatementPeriodFromNow(now, card.closingDay)
+    const targetYear = forcedYearParam ? parseInt(forcedYearParam, 10) : nextStatement.year
+    const targetMonth = forcedMonthParam
+      ? parseInt(forcedMonthParam, 10)
+      : nextStatement.month
 
     const charges = await prisma.creditCardCharge.findMany({
       where: {
@@ -49,8 +70,6 @@ export async function GET(
     const totalPending = charges.reduce((sum, c) => sum + c.amount, 0)
 
     // Calcular cuotas pendientes por compra (nivel de detalle estilo "Cuotas pendientes")
-    const currentYear = now.getFullYear()
-    const currentMonth = now.getMonth() + 1
 
     type PendingInstallmentGroup = {
       description: string
@@ -81,9 +100,10 @@ export async function GET(
       // Clave por compra + cantidad de cuotas
       const groupKey = `${baseDescription}|${purchaseDateStr}|${installmentCount}`
 
+      // Consideramos pendientes todas las cuotas desde el PRÓXIMO resumen en adelante
       const isFutureOrCurrentStatement =
-        charge.statementYear > currentYear ||
-        (charge.statementYear === currentYear && charge.statementMonth >= currentMonth)
+        charge.statementYear > targetYear ||
+        (charge.statementYear === targetYear && charge.statementMonth >= targetMonth)
 
       if (!pendingGroupsMap[groupKey]) {
         pendingGroupsMap[groupKey] = {

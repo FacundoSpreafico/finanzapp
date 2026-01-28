@@ -6,7 +6,18 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { AlertCircle, CreditCard as CreditCardIcon, Plus } from "lucide-react"
+import { AlertCircle, CreditCard as CreditCardIcon, Plus, Trash2 } from "lucide-react"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog"
 
 interface CreditCardSummary {
   id: string
@@ -606,9 +617,65 @@ export function CardsSection() {
                             {new Date(charge.purchaseDate).toLocaleDateString("es-AR")}
                           </p>
                         </div>
-                        <span className="font-semibold text-red-600 dark:text-red-400">
-                          {formatCurrency(charge.amount)}
-                        </span>
+                        <div className="flex items-center gap-3">
+                          <span className="font-semibold text-red-600 dark:text-red-400">
+                            {formatCurrency(charge.amount)}
+                          </span>
+                          <AlertDialog>
+                            <AlertDialogTrigger asChild>
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon"
+                                className="h-7 w-7 text-slate-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-900/30"
+                                title="Eliminar consumo"
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </Button>
+                            </AlertDialogTrigger>
+                            <AlertDialogContent>
+                              <AlertDialogHeader>
+                                <AlertDialogTitle>Eliminar consumo</AlertDialogTitle>
+                                <AlertDialogDescription>
+                                  ¿Estás seguro de que querés eliminar este consumo de
+                                  tarjeta? Esta acción no se puede deshacer.
+                                </AlertDialogDescription>
+                              </AlertDialogHeader>
+                              <AlertDialogFooter>
+                                <AlertDialogCancel>Cancelar</AlertDialogCancel>
+                                <AlertDialogAction
+                                  className="bg-red-600 hover:bg-red-700"
+                                  onClick={async () => {
+                                    try {
+                                      const res = await fetch(
+                                        `/api/cards/charges/${charge.id}`,
+                                        { method: "DELETE" },
+                                      )
+                                      if (!res.ok) {
+                                        const body = await res.json().catch(() => ({}))
+                                        throw new Error(
+                                          body.error || "Error al eliminar consumo",
+                                        )
+                                      }
+                                      await fetchCards()
+                                      if (selectedCardId) {
+                                        await fetchCardDetail(selectedCardId)
+                                      }
+                                    } catch (e) {
+                                      setChargeError(
+                                        e instanceof Error
+                                          ? e.message
+                                          : "Error al eliminar consumo",
+                                      )
+                                    }
+                                  }}
+                                >
+                                  Sí, eliminar consumo
+                                </AlertDialogAction>
+                              </AlertDialogFooter>
+                            </AlertDialogContent>
+                          </AlertDialog>
+                        </div>
                       </div>
                     ))}
                   </div>
